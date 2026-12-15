@@ -16,6 +16,7 @@ const {
 } = require('../games/numberGuessing');
 const { MOVES, recordRound, resolveRound } = require('../games/rockPaperScissors');
 const { getRandomQuestion, isCorrectAnswer } = require('../games/trivia');
+const { recordGameResult } = require('../services/progressionService');
 
 const COLOR = 0x5865f2;
 const COLLECTION_TIME = 5 * 60 * 1000;
@@ -86,6 +87,20 @@ function getRpsMiloMove() {
   return MOVES[Math.floor(Math.random() * MOVES.length)];
 }
 
+function saveGameResult(state, game, outcome) {
+  return recordGameResult(state.database, {
+    userId: state.userId,
+    username: state.username,
+    game,
+    outcome
+  });
+}
+
+function pointsText(reward) {
+  const winBonus = reward.winBonus > 0 ? ' (including a 10-point win bonus)' : '';
+  return `\n\n✨ You earned **${reward.pointsAwarded} points**${winBonus}. Total: **${reward.totalPoints}**.`;
+}
+
 async function handleGameChoice(component, state) {
   const choice = component.values[0];
 
@@ -143,10 +158,11 @@ async function handleRpsMove(component, state) {
 
   if (state.game.winner) {
     const outcome = state.game.winner === 'player' ? 'You won the match! 🎉' : 'Milo won the match! 🤖';
+    const reward = saveGameResult(state, 'rps', state.game.winner === 'player' ? 'win' : 'loss');
     await component.update({
       embeds: [makeEmbed(
         '🪨 Rock Paper Scissors',
-        `You played ${MOVE_EMOJI[playerMove]} **${playerMove}**; I played ${MOVE_EMOJI[miloMove]} **${miloMove}**.\n${resultText}\n\n${score}\n\n**${outcome}**`
+        `You played ${MOVE_EMOJI[playerMove]} **${playerMove}**; I played ${MOVE_EMOJI[miloMove]} **${miloMove}**.\n${resultText}\n\n${score}\n\n**${outcome}**${pointsText(reward)}`
       )],
       components: []
     });
@@ -168,18 +184,23 @@ async function handleGuess(component, state) {
   state.game = submitGuess(state.game, guess);
 
   if (state.game.status === 'won') {
+    const reward = saveGameResult(state, 'guess', 'win');
     await component.update({
-      embeds: [makeEmbed('🔢 Number Guessing', `You got it! **${guess}** was my number. Great guessing! 🎉`)],
+      embeds: [makeEmbed(
+        '🔢 Number Guessing',
+        `You got it! **${guess}** was my number. Great guessing! 🎉${pointsText(reward)}`
+      )],
       components: []
     });
     return true;
   }
 
   if (state.game.status === 'lost') {
+    const reward = saveGameResult(state, 'guess', 'loss');
     await component.update({
       embeds: [makeEmbed(
         '🔢 Number Guessing',
-        `Out of guesses! My number was **${state.game.target}**. Want another go? Run \`/play\`.`
+        `Out of guesses! My number was **${state.game.target}**. Want another go? Run \`/play\`.${pointsText(reward)}`
       )],
       components: []
     });
@@ -201,9 +222,10 @@ async function handleTriviaAnswer(component, state) {
   const answerIndex = Number(component.customId.slice('milo:trivia:'.length));
   const correct = isCorrectAnswer(state.game, answerIndex);
   const answer = state.game.choices[state.game.answer];
+  const reward = saveGameResult(state, 'trivia', correct ? 'win' : 'loss');
   const description = correct
-    ? `That’s right! The answer is **${answer}**. Nice one! 🎉`
-    : `Not quite! The answer was **${answer}**. Good try!`;
+    ? `That’s right! The answer is **${answer}**. Nice one! 🎉${pointsText(reward)}`
+    : `Not quite! The answer was **${answer}**. Good try!${pointsText(reward)}`;
 
   await component.update({
     embeds: [makeEmbed('🧠 Trivia Challenge', `${state.game.prompt}\n\n${description}`)],
@@ -259,7 +281,13 @@ module.exports = {
     .setDescription('Pick a mini-game and play with Milo.'),
 
   async execute(interaction) {
-    const state = { type: null, game: null };
+    const state = {
+      type: null,
+      game: null,
+      database: interaction.client.database,
+      userId: interaction.user.id,
+      username: interaction.user.username
+    };
 
     await interaction.reply({
       embeds: [makeEmbed('🎮 Milo’s Arcade', 'Choose a game and let’s play!')],
@@ -291,8 +319,23 @@ module.exports = {
         })
         .catch(async (error) => {
           console.error('Game interaction failed:', error);
+          state.finished = true;
+          collector.stop('game-error');
+
+          try {
+            await interaction.editReply({
+              embeds: [makeEmbed(
+                '⚠️ Game paused',
+                'Milo hit a snag while finishing this game. Check `/profile` before starting another round.'
+              )],
+              components: []
+            });
+          } catch (editError) {
+            console.error('Unable to update failed game:', editError);
+          }
+
           const response = {
-            content: 'Oops! Milo hit a small snag. Run `/play` to start a fresh game.',
+            content: 'Oops! Milo hit a small snag while finishing that game.',
             flags: MessageFlags.Ephemeral
           };
 

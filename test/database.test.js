@@ -5,7 +5,7 @@ const path = require('node:path');
 const test = require('node:test');
 const { createDatabase } = require('../database/database');
 
-test('creates a persistent SQLite database and initializes its schema version', (t) => {
+test('creates a persistent SQLite database and initializes progression tables', (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'milo-test-'));
   const databasePath = path.join(directory, 'milo.sqlite');
   const database = createDatabase(databasePath);
@@ -16,6 +16,10 @@ test('creates a persistent SQLite database and initializes its schema version', 
   });
 
   assert.equal(database.prepare('SELECT 1 AS ready').get().ready, 1);
-  assert.equal(database.prepare('SELECT version FROM schema_migrations').get().version, 1);
+  assert.equal(database.prepare('SELECT MAX(version) AS version FROM schema_migrations').get().version, 2);
+  for (const table of ['players', 'game_statistics', 'match_history', 'daily_rewards']) {
+    assert.ok(database.prepare('SELECT name FROM sqlite_master WHERE type = ? AND name = ?')
+      .get('table', table));
+  }
   assert.equal(fs.existsSync(databasePath), true);
 });
