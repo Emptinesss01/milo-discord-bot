@@ -2,7 +2,7 @@
 
 Your little arcade buddy.
 
-Milo is a friendly Discord arcade bot. This project is being built in stages. **Stage 1** provides the Discord connection, slash-command registration, a `/ping` setup check, and a persistent SQLite connection.
+Milo is a friendly Discord arcade bot. This project is being built in stages. **Stage 1** provides the Discord connection, slash-command registration, a `/ping` setup check, and a persistent SQLite connection. **Stage 2** adds three playable mini-games through `/play`.
 
 ## Requirements
 
@@ -40,7 +40,7 @@ Milo is a friendly Discord arcade bot. This project is being built in stages. **
    npm.cmd start
    ```
 
-   In your server, run `/ping`. Milo should reply that the arcade is ready. SQLite creates `data/milo.sqlite` on startup; set `DATABASE_PATH` in `.env` to use a different location.
+   In your server, run `/ping` to check that Milo is ready, or `/play` to choose a mini-game. SQLite creates `data/milo.sqlite` on startup; set `DATABASE_PATH` in `.env` to use a different location.
 
 ## Test
 
@@ -50,16 +50,18 @@ Run the Stage 1 automated checks:
 npm.cmd test
 ```
 
-## Stage 1 files
+## Stage 1 and 2 files
 
 - `index.js` starts the Discord client, opens SQLite, and loads commands and events.
 - `config/config.js` loads and validates the environment configuration.
 - `commands/ping.js` provides a small command to confirm Milo and SQLite are responding.
+- `commands/play.js` presents the game picker and runs each game using buttons or a select menu.
+- `games/rockPaperScissors.js`, `games/numberGuessing.js`, and `games/trivia.js` contain testable game rules and question data.
 - `events/` contains the startup and slash-command interaction handlers.
 - `utils/loadCommands.js` discovers command modules for runtime and registration.
 - `scripts/register-commands.js` publishes the slash commands to Discord.
 - `database/database.js` opens SQLite and records the initial schema version.
-- `test/database.test.js` checks that the SQLite database initializes and can run a query.
+- `test/` checks SQLite initialization and the game rules.
 - `.env.example` documents required configuration; `.gitignore` keeps secrets, dependencies, and local database files out of Git.
 
-SQLite uses Node's built-in `node:sqlite` module, so it does not need a separately compiled native dependency. Games, profiles, rewards, leaderboards, and the rest of Milo's commands are intentionally left for later stages.
+Rock Paper Scissors is a best-of-three match, Number Guessing uses six attempts to find a number from 1 to 20, and Trivia presents one randomly selected multiple-choice question per round. Game messages are visible in the channel, but only the person who started a game can control it. Sessions expire after five minutes. SQLite uses Node's built-in `node:sqlite` module, so it does not need a separately compiled native dependency. Profiles, rewards, leaderboards, and progression are intentionally left for later stages.
