@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+
+# Local environment variables (keep the example file tracked)
+.env
+.env.*
+!.env.example
+
+# Local databases, including SQLite sidecar files and custom DATABASE_PATHs
+data/
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite-*
+
+# Logs
+*.log
+npm-debug.log*
+
+# Operating system files
+.DS_Store
+Thumbs.db
+Desktop.ini
