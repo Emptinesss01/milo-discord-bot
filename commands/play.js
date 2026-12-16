@@ -17,10 +17,13 @@ const {
 const { MOVES, recordRound, resolveRound } = require('../games/rockPaperScissors');
 const { getRandomQuestion, isCorrectAnswer } = require('../games/trivia');
 const { recordGameResult } = require('../services/progressionService');
+const { createGameSessionLimiter } = require('../utils/gameSessionLimiter');
 
 const COLOR = 0x5865f2;
 const COLLECTION_TIME = 5 * 60 * 1000;
+const COOLDOWN_TIME = 10_000;
 const MOVE_EMOJI = { rock: '🪨', paper: '📄', scissors: '✂️' };
+const gameSessionLimiter = createGameSessionLimiter({ cooldownMs: COOLDOWN_TIME });
 
 function makeEmbed(title, description) {
   return new EmbedBuilder()
@@ -285,6 +288,17 @@ module.exports = {
     .setDescription('Pick a mini-game and play with Milo.'),
 
   async execute(interaction) {
+    const session = gameSessionLimiter.acquire(interaction.user.id);
+
+    if (!session.acquired) {
+      const message = session.reason === 'active'
+        ? 'You already have a game in progress. Finish it before starting another!'
+        : `Take a tiny breather, then try /play again in ${Math.ceil(session.remainingMs / 1000)} seconds.`;
+
+      await interaction.reply({ content: message, flags: MessageFlags.Ephemeral });
+      return;
+    }
+
     const state = {
       type: null,
       game: null,
@@ -294,78 +308,88 @@ module.exports = {
       serverId: interaction.guildId
     };
 
-    await interaction.reply({
-      embeds: [makeEmbed('🎮 Milo’s Arcade', 'Choose a game and let’s play!')],
-      components: [gamePicker()]
-    });
-
-    const message = await interaction.fetchReply();
-    const collector = message.createMessageComponentCollector({ time: COLLECTION_TIME });
-    let handlingInteraction = false;
-
-    collector.on('collect', (component) => {
-      if (handlingInteraction) {
-        component.reply({
-          content: 'One moment while Milo updates the game!',
-          flags: MessageFlags.Ephemeral
-        }).catch((error) => {
-          console.error('Unable to acknowledge overlapping game interaction:', error);
-        });
-        return;
-      }
-
-      handlingInteraction = true;
-      handleComponent(component, state, interaction.user.id)
-        .then((finished) => {
-          if (finished) {
-            state.finished = true;
-            collector.stop('game-finished');
-          }
-        })
-        .catch(async (error) => {
-          console.error('Game interaction failed:', error);
-          state.finished = true;
-          collector.stop('game-error');
-
-          try {
-            await interaction.editReply({
-              embeds: [makeEmbed(
-                '⚠️ Game paused',
-                'Milo hit a snag while finishing this game. Check `/profile` before starting another round.'
-              )],
-              components: []
-            });
-          } catch (editError) {
-            console.error('Unable to update failed game:', editError);
-          }
-
-          const response = {
-            content: 'Oops! Milo hit a small snag while finishing that game.',
-            flags: MessageFlags.Ephemeral
-          };
-
-          if (component.replied || component.deferred) {
-            await component.followUp(response);
-          } else {
-            await component.reply(response);
-          }
-        })
-        .finally(() => {
-          handlingInteraction = false;
-        });
-    });
-
-    collector.on('end', (_collected, reason) => {
-      if (reason !== 'time') {
-        return;
-      }
-
-      interaction.editReply({
-        embeds: [makeEmbed('⏰ Game paused', 'This game timed out. Run `/play` whenever you’re ready for another!')],
-        components: []
-      }).catch((error) => {
-        console.error('Unable to update timed-out game:', error);
+    try {
+      await interaction.reply({
+        embeds: [makeEmbed('🎮 Milo’s Arcade', 'Choose a game and let’s play!')],
+        components: [gamePicker()]
       });
-    });
+
+      const message = await interaction.fetchReply();
+      const collector = message.createMessageComponentCollector({ time: COLLECTION_TIME });
+      let handlingInteraction = false;
+
+      collector.on('collect', (component) => {
+        if (handlingInteraction) {
+          component.reply({
+            content: 'One moment while Milo updates the game!',
+            flags: MessageFlags.Ephemeral
+          }).catch((error) => {
+            console.error('Unable to acknowledge overlapping game interaction:', error);
+          });
+          return;
+        }
+
+        handlingInteraction = true;
+        handleComponent(component, state, interaction.user.id)
+          .then((finished) => {
+            if (finished) {
+              state.finished = true;
+              collector.stop('game-finished');
+            }
+          })
+          .catch(async (error) => {
+            console.error('Game interaction failed:', error);
+            state.finished = true;
+            collector.stop('game-error');
+
+            try {
+              await interaction.editReply({
+                embeds: [makeEmbed(
+                  '⚠️ Game paused',
+                  'Milo hit a snag while finishing this game. Check `/profile` before starting another round.'
+                )],
+                components: []
+              });
+            } catch (editError) {
+              console.error('Unable to update failed game:', editError);
+            }
+
+            const response = {
+              content: 'Oops! Milo hit a small snag while finishing that game.',
+              flags: MessageFlags.Ephemeral
+            };
+
+            try {
+              if (component.replied || component.deferred) {
+                await component.followUp(response);
+              } else {
+                await component.reply(response);
+              }
+            } catch (replyError) {
+              console.error('Unable to acknowledge failed game interaction:', replyError);
+            }
+          })
+          .finally(() => {
+            handlingInteraction = false;
+          });
+      });
+
+      collector.on('end', (_collected, reason) => {
+        session.release();
+        if (reason !== 'time') {
+          return;
+        }
+
+        interaction.editReply({
+          embeds: [makeEmbed('⏰ Game paused', 'This game timed out. Run `/play` whenever you’re ready for another!')],
+          components: []
+        }).catch((error) => {
+          console.error('Unable to update timed-out game:', error);
+        });
+      });
+    } catch (error) {
+      session.release();
+      throw error;
+    }
   }
 };

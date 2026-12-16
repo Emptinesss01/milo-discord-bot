@@ -10,10 +10,14 @@ module.exports = {
     const command = interaction.client.commands.get(interaction.commandName);
 
     if (!command) {
-      await interaction.reply({
-        content: "I don't know that command yet. Try again after Milo is updated!",
-        flags: MessageFlags.Ephemeral
-      });
+      try {
+        await interaction.reply({
+          content: "I don't know that command yet. Try again after Milo is updated!",
+          flags: MessageFlags.Ephemeral
+        });
+      } catch (error) {
+        console.error('Unable to acknowledge an unknown slash command:', error);
+      }
       return;
     }
 
@@ -27,10 +31,14 @@ module.exports = {
         flags: MessageFlags.Ephemeral
       };
 
-      if (interaction.replied || interaction.deferred) {
-        await interaction.followUp(response);
-      } else {
-        await interaction.reply(response);
+      try {
+        if (interaction.replied || interaction.deferred) {
+          await interaction.followUp(response);
+        } else {
+          await interaction.reply(response);
+        }
+      } catch (replyError) {
+        console.error(`Unable to send the error response for /${interaction.commandName}:`, replyError);
       }
     }
   }

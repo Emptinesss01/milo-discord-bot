@@ -24,8 +24,24 @@ for (const fileName of fs.readdirSync(eventsPath).filter((name) => name.endsWith
   register(event.name, (...args) => event.execute(...args));
 }
 
+let isShuttingDown = false;
+
+function shutdown(signal) {
+  if (isShuttingDown) {
+    return;
+  }
+
+  isShuttingDown = true;
+  console.log(`Milo is shutting down (${signal}).`);
+  client.destroy();
+  database.close();
+}
+
+process.once('SIGINT', () => shutdown('SIGINT'));
+process.once('SIGTERM', () => shutdown('SIGTERM'));
+
 client.login(config.token).catch((error) => {
   console.error('Unable to connect Milo to Discord:', error);
-  database.close();
+  shutdown('login failure');
   process.exitCode = 1;
 });
