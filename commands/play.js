@@ -91,6 +91,7 @@ function saveGameResult(state, game, outcome) {
   return recordGameResult(state.database, {
     userId: state.userId,
     username: state.username,
+    serverId: state.serverId,
     game,
     outcome
   });
@@ -98,7 +99,10 @@ function saveGameResult(state, game, outcome) {
 
 function pointsText(reward) {
   const winBonus = reward.winBonus > 0 ? ' (including a 10-point win bonus)' : '';
-  return `\n\n✨ You earned **${reward.pointsAwarded} points**${winBonus}. Total: **${reward.totalPoints}**.`;
+  const serverPoints = reward.serverPoints === null
+    ? ''
+    : ` Server leaderboard: **${reward.serverPoints}**.`;
+  return `\n\n✨ You earned **${reward.pointsAwarded} points**${winBonus}. Total: **${reward.totalPoints}**.${serverPoints}`;
 }
 
 async function handleGameChoice(component, state) {
@@ -286,7 +290,8 @@ module.exports = {
       game: null,
       database: interaction.client.database,
       userId: interaction.user.id,
-      username: interaction.user.username
+      username: interaction.user.username,
+      serverId: interaction.guildId
     };
 
     await interaction.reply({

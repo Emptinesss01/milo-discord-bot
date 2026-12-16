@@ -80,6 +80,27 @@ function createDatabase(databasePath) {
       );
     `);
     database.prepare('INSERT OR IGNORE INTO schema_migrations (version) VALUES (?)').run(2);
+
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS server_settings (
+        server_id TEXT PRIMARY KEY,
+        daily_reward_points INTEGER NOT NULL DEFAULT 25 CHECK (daily_reward_points > 0),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+
+      CREATE TABLE IF NOT EXISTS server_player_points (
+        server_id TEXT NOT NULL REFERENCES server_settings(server_id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES players(user_id) ON DELETE CASCADE,
+        points INTEGER NOT NULL DEFAULT 0 CHECK (points >= 0),
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (server_id, user_id)
+      );
+
+      CREATE INDEX IF NOT EXISTS server_player_points_leaderboard
+        ON server_player_points (server_id, points DESC, user_id ASC);
+    `);
+    database.prepare('INSERT OR IGNORE INTO schema_migrations (version) VALUES (?)').run(3);
   });
 
   return database;

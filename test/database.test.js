@@ -16,8 +16,15 @@ test('creates a persistent SQLite database and initializes progression tables', 
   });
 
   assert.equal(database.prepare('SELECT 1 AS ready').get().ready, 1);
-  assert.equal(database.prepare('SELECT MAX(version) AS version FROM schema_migrations').get().version, 2);
-  for (const table of ['players', 'game_statistics', 'match_history', 'daily_rewards']) {
+  assert.equal(database.prepare('SELECT MAX(version) AS version FROM schema_migrations').get().version, 3);
+  for (const table of [
+    'players',
+    'game_statistics',
+    'match_history',
+    'daily_rewards',
+    'server_settings',
+    'server_player_points'
+  ]) {
     assert.ok(database.prepare('SELECT name FROM sqlite_master WHERE type = ? AND name = ?')
       .get('table', table));
   }

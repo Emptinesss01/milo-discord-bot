@@ -8,6 +8,7 @@ const GAME_LABELS = {
 const POINTS_PER_GAME = 5;
 const WIN_BONUS = 10;
 const DAILY_REWARD_POINTS = 25;
+const DEFAULT_LEADERBOARD_LIMIT = 10;
 
 function validatePlayer(userId, username) {
   if (typeof userId !== 'string' || userId.length === 0) {
@@ -29,12 +30,54 @@ function ensurePlayer(database, userId, username) {
   `).run(userId, username);
 }
 
+function validateServerId(serverId) {
+  if (typeof serverId !== 'string' || serverId.length === 0) {
+    throw new TypeError('A Discord server ID is required.');
+  }
+}
+
+function ensureServer(database, serverId) {
+  validateServerId(serverId);
+  database.prepare('INSERT OR IGNORE INTO server_settings (server_id) VALUES (?)').run(serverId);
+}
+
+function addServerPoints(database, serverId, userId, points) {
+  if (!serverId) {
+    return null;
+  }
+
+  ensureServer(database, serverId);
+  database.prepare(`
+    INSERT INTO server_player_points (server_id, user_id, points)
+    VALUES (?, ?, ?)
+    ON CONFLICT(server_id, user_id) DO UPDATE SET
+      points = points + excluded.points,
+      updated_at = CURRENT_TIMESTAMP
+  `).run(serverId, userId, points);
+
+  return database.prepare(`
+    SELECT points
+    FROM server_player_points
+    WHERE server_id = ? AND user_id = ?
+  `).get(serverId, userId).points;
+}
+
 function getPlayerPoints(database, userId) {
   return database.prepare('SELECT total_points FROM players WHERE user_id = ?').get(userId).total_points;
 }
 
-function recordGameResult(database, { userId, username, game, outcome, now = new Date() }) {
+function recordGameResult(database, {
+  userId,
+  username,
+  game,
+  outcome,
+  serverId = null,
+  now = new Date()
+}) {
   validatePlayer(userId, username);
+  if (serverId !== null) {
+    validateServerId(serverId);
+  }
 
   if (!Object.hasOwn(GAME_LABELS, game)) {
     throw new RangeError('Choose a supported Milo game.');
@@ -78,16 +121,27 @@ function recordGameResult(database, { userId, username, game, outcome, now = new
       VALUES (?, ?, ?, ?, ?)
     `).run(userId, game, outcome, pointsAwarded, now.toISOString());
 
+    const serverPoints = addServerPoints(database, serverId, userId, pointsAwarded);
+
     return {
       pointsAwarded,
       winBonus,
-      totalPoints: getPlayerPoints(database, userId)
+      totalPoints: getPlayerPoints(database, userId),
+      serverPoints
     };
   });
 }
 
-function claimDailyReward(database, { userId, username, now = new Date() }) {
+function claimDailyReward(database, {
+  userId,
+  username,
+  serverId = null,
+  now = new Date()
+}) {
   validatePlayer(userId, username);
+  if (serverId !== null) {
+    validateServerId(serverId);
+  }
 
   if (!(now instanceof Date) || Number.isNaN(now.getTime())) {
     throw new TypeError('The daily reward timestamp must be a valid Date.');
@@ -98,17 +152,31 @@ function claimDailyReward(database, { userId, username, now = new Date() }) {
 
   return runInTransaction(database, () => {
     ensurePlayer(database, userId, username);
+    if (serverId) {
+      ensureServer(database, serverId);
+    }
+
+    const rewardPoints = serverId
+      ? database.prepare('SELECT daily_reward_points FROM server_settings WHERE server_id = ?')
+        .get(serverId).daily_reward_points
+      : DAILY_REWARD_POINTS;
 
     const claim = database.prepare(`
       INSERT OR IGNORE INTO daily_rewards (user_id, claim_date, points_awarded, claimed_at)
       VALUES (?, ?, ?, ?)
-    `).run(userId, claimDate, DAILY_REWARD_POINTS, claimedAt);
+    `).run(userId, claimDate, rewardPoints, claimedAt);
 
     if (claim.changes === 0) {
       return {
         claimed: false,
         pointsAwarded: 0,
-        totalPoints: getPlayerPoints(database, userId)
+        totalPoints: getPlayerPoints(database, userId),
+        serverPoints: serverId
+          ? database.prepare(`
+            SELECT points FROM server_player_points
+            WHERE server_id = ? AND user_id = ?
+          `).get(serverId, userId)?.points || 0
+          : null
       };
     }
 
@@ -117,14 +185,35 @@ function claimDailyReward(database, { userId, username, now = new Date() }) {
       SET total_points = total_points + ?,
           updated_at = CURRENT_TIMESTAMP
       WHERE user_id = ?
-    `).run(DAILY_REWARD_POINTS, userId);
+    `).run(rewardPoints, userId);
+
+    const serverPoints = addServerPoints(database, serverId, userId, rewardPoints);
 
     return {
       claimed: true,
-      pointsAwarded: DAILY_REWARD_POINTS,
-      totalPoints: getPlayerPoints(database, userId)
+      pointsAwarded: rewardPoints,
+      totalPoints: getPlayerPoints(database, userId),
+      serverPoints
     };
   });
+}
+
+function getServerLeaderboard(database, serverId, limit = DEFAULT_LEADERBOARD_LIMIT) {
+  validateServerId(serverId);
+
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+    throw new RangeError('Leaderboard limit must be a whole number between 1 and 100.');
+  }
+
+  return database.prepare(`
+    SELECT server_player_points.user_id, players.username, server_player_points.points
+    FROM server_player_points
+    JOIN players ON players.user_id = server_player_points.user_id
+    WHERE server_player_points.server_id = ?
+    ORDER BY server_player_points.points DESC, players.username COLLATE NOCASE ASC,
+      server_player_points.user_id ASC
+    LIMIT ?
+  `).all(serverId, limit);
 }
 
 function getProfile(database, { userId, username }) {
@@ -159,10 +248,12 @@ function getProfile(database, { userId, username }) {
 
 module.exports = {
   DAILY_REWARD_POINTS,
+  DEFAULT_LEADERBOARD_LIMIT,
   GAME_LABELS,
   POINTS_PER_GAME,
   WIN_BONUS,
   claimDailyReward,
   getProfile,
+  getServerLeaderboard,
   recordGameResult
 };

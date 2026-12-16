@@ -5,7 +5,8 @@ const {
   DAILY_REWARD_POINTS,
   getProfile,
   claimDailyReward,
-  recordGameResult
+  recordGameResult,
+  getServerLeaderboard
 } = require('../services/progressionService');
 
 function createTestDatabase(t) {
@@ -38,8 +39,18 @@ test('game results persist profile totals, per-game statistics, and match histor
     outcome: 'loss'
   });
 
-  assert.deepEqual(firstReward, { pointsAwarded: 15, winBonus: 10, totalPoints: 15 });
-  assert.deepEqual(secondReward, { pointsAwarded: 5, winBonus: 0, totalPoints: 20 });
+  assert.deepEqual(firstReward, {
+    pointsAwarded: 15,
+    winBonus: 10,
+    totalPoints: 15,
+    serverPoints: null
+  });
+  assert.deepEqual(secondReward, {
+    pointsAwarded: 5,
+    winBonus: 0,
+    totalPoints: 20,
+    serverPoints: null
+  });
 
   const profile = getProfile(database, { userId: 'player-1', username: 'CurrentName' });
   assert.deepEqual(profile, {
@@ -110,4 +121,59 @@ test('profile defaults are populated for new players and invalid game results do
     favoriteGame: 'None yet'
   });
   assert.equal(database.prepare('SELECT COUNT(*) AS count FROM match_history').get().count, 0);
+});
+
+test('leaderboards include only points earned in their server and rank highest points first', (t) => {
+  const database = createTestDatabase(t);
+
+  recordGameResult(database, {
+    userId: 'player-a',
+    username: 'Alpha',
+    game: 'trivia',
+    outcome: 'win',
+    serverId: 'server-one'
+  });
+  recordGameResult(database, {
+    userId: 'player-b',
+    username: 'Bravo',
+    game: 'guess',
+    outcome: 'loss',
+    serverId: 'server-one'
+  });
+  recordGameResult(database, {
+    userId: 'player-a',
+    username: 'Alpha',
+    game: 'rps',
+    outcome: 'loss',
+    serverId: 'server-two'
+  });
+
+  const firstServer = getServerLeaderboard(database, 'server-one');
+  assert.deepEqual(firstServer.map((player) => [player.user_id, player.points]), [
+    ['player-a', 15],
+    ['player-b', 5]
+  ]);
+  assert.deepEqual(getServerLeaderboard(database, 'server-two').map((player) => player.points), [5]);
+  assert.deepEqual(getServerLeaderboard(database, 'empty-server'), []);
+  assert.throws(() => getServerLeaderboard(database, 'server-one', 0), RangeError);
+});
+
+test('daily reward points count toward the server leaderboard when claimed in a server', (t) => {
+  const database = createTestDatabase(t);
+  database.prepare(`
+    INSERT INTO server_settings (server_id, daily_reward_points)
+    VALUES (?, ?)
+  `).run('server-daily', 30);
+
+  const claim = claimDailyReward(database, {
+    userId: 'daily-user',
+    username: 'DailyPlayer',
+    serverId: 'server-daily',
+    now: new Date('2026-12-15T12:00:00.000Z')
+  });
+
+  assert.equal(claim.pointsAwarded, 30);
+  assert.equal(claim.totalPoints, 30);
+  assert.equal(claim.serverPoints, 30);
+  assert.deepEqual(getServerLeaderboard(database, 'server-daily').map((player) => player.points), [30]);
 });
